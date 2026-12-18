@@ -1,10 +1,18 @@
-<img src="https://raw.githubusercontent.com/zzj62/voyager/main/docs/voyager.png" width="82" alt="Ojo rojo de voyager">
+<img src="docs/voyager.png" width="82" alt="Ojo rojo de voyager">
 
 # voyager
 
 Visor de imágenes, vídeos y documentos PDF para Windows x64, escrito en Rust. Incluye edición con historial de deshacer y rehacer, búsqueda en PDF y un reproductor con controles flotantes.
 
 **[Descargar el instalador para Windows x64](https://github.com/zzj62/voyager/releases/latest/download/voyager-Setup-x64.exe)** · [Versión portátil](https://github.com/zzj62/voyager/releases/latest/download/voyager.zip) · [Versiones y sumas SHA-256](https://github.com/zzj62/voyager/releases)
+
+[**Guía visual paso a paso**](docs/GUIA.md) · [Editar imágenes](docs/GUIA.md#2-dibujar-una-flecha-y-guardar-una-copia) · [Leer PDF](docs/GUIA.md#3-leer-dos-páginas-de-un-pdf) · [Reproducir vídeos](docs/GUIA.md#4-controlar-un-vídeo)
+
+![voyager con una imagen abierta y los controles flotantes de zoom, marcado y navegación](docs/visor.png)
+
+| Lectura a doble página | Reproducción de vídeo |
+| --- | --- |
+| [![Panel lateral y dos páginas de un PDF](docs/pdf.png)](docs/GUIA.md) | [![Reproductor con barra flotante](docs/video.png)](docs/GUIA.md) |
 
 ## Instalación en Windows
 
