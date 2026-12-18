@@ -1,0 +1,12 @@
+[package]
+name="vista-codecs"
+version="0.2.0"
+edition="2021"
+[dependencies]
+resvg={version="0.45.1",default-features=false}
+image={version="0.25.10",default-features=false,features=["png","webp"]}
+[profile.release]
+opt-level="s"
+strip=true
+lto="thin"
+panic="abort"

@@ -1,0 +1,10 @@
+/target/
+/codecs/target/
+/tools/__pycache__/
+/dist/*
+!/dist/Instalar.ps1
+!/dist/pdfium.dll
+!/dist/PDFium-Licenses/
+!/dist/PDFium-Licenses/**
+/*.csv
+/check.png
