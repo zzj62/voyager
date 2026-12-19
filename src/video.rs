@@ -112,8 +112,6 @@ pub struct Player {
     track: R,
     pub dragging: usize,
     scan: Option<(i32, Instant, f64)>,
-    offset: (f32, f32),
-    pointer: (f32, f32),
     volume_track: R,
 }
 impl Drop for Player {
@@ -175,8 +173,6 @@ impl Player {
             track: R::default(),
             dragging: 0,
             scan: None,
-            offset: (0., 0.),
-            pointer: (0., 0.),
             volume_track: R::default(),
         })
     }
@@ -263,17 +259,6 @@ impl Player {
         self.scan = None;
         self.paused = true;
         self.ended = true;
-    }
-    pub fn move_pointer(&mut self, x: f32, y: f32, start: bool) {
-        if self.dragging == 90 {
-            if !start {
-                self.offset.0 += x - self.pointer.0;
-                self.offset.1 += y - self.pointer.1;
-            }
-            self.pointer = (x, y);
-            return;
-        }
-        self.scrub(x)
     }
     // Use elapsed time rather than frame counts for reverse and high-speed preview.
     pub fn scan_tick(&mut self) -> bool {
@@ -424,14 +409,12 @@ impl App {
             return;
         };
         let width = (w - 28.).min(500.);
-        let bound = ((w - width) / 2. - 8.).max(0.);
-        p.offset.0 = p.offset.0.clamp(-bound, bound);
-        p.offset.1 = p.offset.1.clamp((196. - h).min(0.), 17.);
-        let cx = w * 0.5 + p.offset.0;
+        let cx = w * 0.5;
         let x = cx - width / 2.;
         let end = x + width;
-        let y = h - 100. + p.offset.1;
+        let y = h - 100.;
         let bar = rect(x, y - 33., width, 108.);
+        // Consume clicks on the glass without toggling playback.
         self.buttons.push((bar, 90));
         c.glass(bar, 21.);
         if let Some(f) = &self.frame {

@@ -24,7 +24,7 @@ Para desinstalar, usa **Configuración → Aplicaciones**. Las posiciones de lec
 
 ## Vídeo
 
-Arrastra un vídeo a voyager, pulsa Ctrl+O o elige voyager en «Abrir con». La barra flotante se oculta al reproducir y reaparece al mover el puntero. Mueve la barra arrastrando el fondo. Los triángulos dobles recorren el vídeo sin audio a 2×, 5×, 10×, 30× o 60×. Pulsa el botón central o Espacio para volver a velocidad normal, pausar o continuar. Arrastra la barra de progreso o salta cinco segundos con ← y →. Ctrl+← y Ctrl+→ pasan al vídeo anterior o siguiente por nombre en la misma carpeta. Ajusta el volumen con la rueda o ↑ y ↓. M activa el silencio y F11 alterna la pantalla completa.
+Arrastra un vídeo a voyager, pulsa Ctrl+O o elige voyager en «Abrir con». La barra flotante se oculta al reproducir y reaparece al mover el puntero. La barra permanece centrada en la parte inferior. Solo se pueden arrastrar los controles de volumen y de progreso. Los triángulos dobles recorren el vídeo sin audio a 2×, 5×, 10×, 30× o 60×. Pulsa el botón central o Espacio para volver a velocidad normal, pausar o continuar. Arrastra la barra de progreso o salta cinco segundos con ← y →. Ctrl+← y Ctrl+→ pasan al vídeo anterior o siguiente por nombre en la misma carpeta. Ajusta el volumen con la rueda o ↑ y ↓. M activa el silencio y F11 alterna la pantalla completa.
 
 El reproductor usa Windows MediaPlayer y Direct3D 11. Se registran MP4, M4V, MOV, MKV, AVI, WMV, WebM, MPG, MPEG, 3GP, 3G2, M2TS, MTS y ASF. La reproducción depende del contenedor y de los códecs de Windows. La presentación se limita a 1920 píxeles de lado mayor. Los archivos originales se mantienen intactos.
 

@@ -41,7 +41,7 @@ Pulsa el botón junto a los tres círculos de colores para mostrar las miniatura
 
 ![Vídeo de un bosque en reproducción. La barra oscura muestra el volumen, los controles de transporte y seis segundos restantes.](video.png)
 
-Mueve el puntero sobre el vídeo para mostrar la barra. Puedes arrastrarla desde un espacio vacío si tapa algo importante.
+Mueve el puntero sobre el vídeo para mostrar la barra. Desde la versión 0.3.2, la barra queda fija en la parte inferior. Puedes arrastrar el volumen y el progreso sin moverla. Para ocultarla durante la reproducción, deja el puntero quieto fuera de la barra.
 
 | Zona | Qué puedes hacer |
 | --- | --- |

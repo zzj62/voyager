@@ -1794,10 +1794,10 @@ unsafe fn run() -> Result<()> {
             }
             WM_LBUTTONDOWN if a.movie => {
                 let id = hit();
-                if matches!(id, 84 | 89 | 90) {
+                if matches!(id, 84 | 89) {
                     if let Some(p) = &mut a.player {
                         p.dragging = id;
-                        p.move_pointer(x, y, true);
+                        p.scrub(x);
                         let _ = SetCapture(h);
                     }
                 } else {
@@ -1809,7 +1809,7 @@ unsafe fn run() -> Result<()> {
                 if let Some(p) = &mut a.player {
                     p.wake();
                     if p.dragging != 0 {
-                        p.move_pointer(x, y, false)
+                        p.scrub(x)
                     }
                 }
             }
