@@ -6,14 +6,19 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 
 u = c.windll.user32
 u.SetProcessDPIAware()
 log = Path("target/video.log").resolve()
 log.write_text("")
 exe = sys.argv[1] if len(sys.argv)>1 else "target/full/voyager.exe"
-p = subprocess.Popen([exe, Path("target/movies/Vídeo 01.mp4").resolve()],
-                     env=dict(os.environ, VP_LOG=str(log)))
+profile = tempfile.TemporaryDirectory()
+prefs = Path(profile.name, "VoyagerVistaPrevia/volume.txt")
+def launch():
+    return subprocess.Popen([exe, Path("target/movies/Vídeo 01.mp4").resolve()],
+                            env=dict(os.environ, VP_LOG=str(log), LOCALAPPDATA=profile.name))
+p = launch()
 handles = []
 
 def find(h, _):
@@ -72,6 +77,11 @@ try:
     # The glass must ignore dragging. Both sliders must still capture the mouse.
     drag(94, 100, -60, -125, False)
     drag(-165, 100, 25, 0, True)
+    volume, muted = prefs.read_text().split()
+    assert 0.65 < float(volume) < 0.94 and muted == "false"
+    key(77)
+    assert prefs.read_text().split() == [volume, "true"]
+    key(77)
     drag(0, 61, -150, 0, True)
     key(39)
     key(32)
@@ -83,6 +93,21 @@ try:
     key(27)
     assert p.poll() is None and "video_error" not in log.read_text()
     print("MP4 OK", log.read_text().count("frame,"), "frames")
+    key(40)
+    assert abs(float(prefs.read_text().split()[0])-float(volume)+0.05)<0.001
+    key(77)
+    level, mute = prefs.read_text().split()
+    assert mute=="true"
+    u.PostMessageW(h, 16, 0, 0)
+    p.wait(timeout=5)
+    log.write_text("")
+    p = launch()
+    for _ in range(60):
+        time.sleep(.05)
+        if "content," in log.read_text(): break
+    assert f"sound_{float(level):.4f}_true," in log.read_text()
+    print("Volume and mute restored on relaunch",level)
 finally:
-    p.terminate()
+    if p.poll() is None: p.terminate()
     p.wait()
+    profile.cleanup()

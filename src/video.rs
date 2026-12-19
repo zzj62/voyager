@@ -111,11 +111,18 @@ pub struct Player {
     last: Instant,
     track: R,
     pub dragging: usize,
+    lens: usize,
+    grab_offset: f32,
+    transition: Option<(Instant, f32)>,
+    movement: Option<(Instant, f32, f32)>,
+    animate: bool,
+    scrub_position: Option<f32>,
     scan: Option<(i32, Instant, f64)>,
     volume_track: R,
 }
 impl Drop for Player {
     fn drop(&mut self) {
+        self.end_drag();
         let _ = self.player.Close();
     }
 }
@@ -162,6 +169,12 @@ impl Player {
         player.SetSource(&src)?;
         let session = player.PlaybackSession()?;
         player.Play()?;
+        if std::env::var_os("VP_LOG").is_some() {
+            metrics(
+                &format!("sound_{:.4}_{}", player.Volume()?, player.IsMuted()?),
+                Instant::now(),
+            );
+        }
         Ok(Self {
             player,
             session,
@@ -172,6 +185,12 @@ impl Player {
             last: Instant::now(),
             track: R::default(),
             dragging: 0,
+            lens: 0,
+            grab_offset: 0.,
+            transition: None,
+            movement: None,
+            animate: unsafe { motion() },
+            scrub_position: None,
             scan: None,
             volume_track: R::default(),
         })
@@ -272,7 +291,71 @@ impl Player {
         }
         true
     }
+    fn save_sound(&self) {
+        if let Some(value) = self.sound() {
+            sound::save(value)
+        }
+    }
+    pub fn animating(&self) -> bool {
+        self.animate
+            && (self
+                .transition
+                .is_some_and(|(t, _)| t.elapsed().as_millis() < 300)
+                || self
+                    .movement
+                    .is_some_and(|(t, _, _)| t.elapsed().as_millis() < 230))
+    }
+    fn lift(&self) -> f32 {
+        let target = if self.dragging == 0 { 0. } else { 1. };
+        let Some((at, initial)) = self.transition else {
+            return target;
+        };
+        if !self.animate {
+            return target;
+        }
+        let t = at.elapsed().as_secs_f32();
+        if t >= 0.30 {
+            return target;
+        }
+        let spring = (-22. * t).exp() * ((29. * t).cos() + 0.76 * (29. * t).sin());
+        (target + (initial - target) * spring).clamp(0., 1.12)
+    }
+    pub fn begin_drag(&mut self, id: usize, x: f32) {
+        let initial = if self.lens == id { self.lift() } else { 0. };
+        let (track, fraction) = if id == 89 {
+            let (v, muted) = self.sound().unwrap_or((1., false));
+            (self.volume_track, if muted { 0. } else { v })
+        } else {
+            (self.track, self.pos() / self.duration().max(0.001))
+        };
+        let delta = x - (track.left + (track.right - track.left) * fraction as f32);
+        self.grab_offset = if delta.abs() < 11. { delta } else { 0. };
+        self.lens = id;
+        self.dragging = id;
+        self.transition = Some((Instant::now(), initial));
+        self.movement = Some((Instant::now(), x, 0.));
+    }
+    pub fn drag_to(&mut self, x: f32) {
+        if let Some((at, last, velocity)) = self.movement {
+            let dt = at.elapsed().as_secs_f32().max(0.008);
+            let speed = ((x - last) / (dt * 850.)).clamp(-1., 1.);
+            self.movement = Some((Instant::now(), x, velocity * 0.35 + speed * 0.65));
+        }
+        self.scrub(x)
+    }
+    pub fn end_drag(&mut self) {
+        if self.dragging == 0 {
+            return;
+        }
+        if self.dragging == 89 {
+            self.save_sound()
+        }
+        self.transition = Some((Instant::now(), self.lift()));
+        self.dragging = 0;
+        self.scrub_position = None;
+    }
     pub fn scrub(&mut self, x: f32) {
+        let x = x - self.grab_offset;
         self.wake();
         if self.dragging == 89 {
             let t = self.volume_track;
@@ -282,10 +365,10 @@ impl Player {
             return;
         }
         self.scan = None;
-        let _ = self.seek(
-            self.duration()
-                * ((x - self.track.left) / (self.track.right - self.track.left).max(1.)) as f64,
-        );
+        let fraction =
+            ((x - self.track.left) / (self.track.right - self.track.left).max(1.)).clamp(0., 1.);
+        self.scrub_position = Some(fraction);
+        let _ = self.seek(self.duration() * fraction as f64);
     }
     pub fn control(&mut self, id: usize) -> Result<()> {
         self.wake();
@@ -348,7 +431,9 @@ impl App {
         if matches!(id, 1..=3 | 10 | 18 | 24 | 25) {
             self.action(h, id)
         } else if let Some(p) = &mut self.player {
-            let _ = p.control(id);
+            if p.control(id).is_ok() && matches!(id, 83 | 87 | 88) {
+                p.save_sound()
+            }
             if p.scan.is_some() {
                 SetTimer(Some(h), 7, 65, None);
             }
@@ -481,43 +566,33 @@ impl App {
                 fg,
             );
         }
-        let slider = |left: f32, right: f32, cy: f32, fraction: f64, active: bool| {
-            let len = right - left;
-            let fill = len * fraction.clamp(0., 1.) as f32;
-            c.pill(rect(left, cy - 3.3, len, 6.6), 3.3, 0xffffff, 0.22);
-            if fill > 0. {
-                c.pill(rect(left, cy - 3.3, fill, 6.6), 3.3, 0xffffff, 0.97);
-            }
-            let k = if active { 10. } else { 8.6 };
-            let thumb = left + fill;
-            for i in 1..=4 {
-                let t = i as f32;
-                c.pill(
-                    rect(
-                        thumb - k - 2. - t,
-                        cy - k - t + 1.,
-                        2. * (k + t) + 4.,
-                        2. * (k + t),
-                    ),
-                    k + t,
-                    0,
-                    0.035,
-                );
-            }
-            c.pill(
-                rect(thumb - k - 2., cy - k, 2. * k + 4., 2. * k),
-                k,
-                0xffffff,
-                1.,
+        let lift = p.lift();
+        let speed = if p.animate {
+            p.movement
+                .map_or(0., |(t, _, v)| v * (-16. * t.elapsed().as_secs_f32()).exp())
+        } else {
+            0.
+        };
+        let slider = |left: f32, right: f32, cy: f32, fraction: f64, id: usize| {
+            let down = if id == p.lens { lift } else { 0. };
+            let track = rect(left, cy - 15., right - left, 30.);
+            c.glass_slider(
+                track,
+                fraction,
+                down,
+                speed * down,
+                self.hover == id,
+                self.frame.as_deref(),
+                self.area,
             );
-            rect(left, cy - 15., len, 30.)
+            track
         };
         p.volume_track = slider(
-            x + pad + 20.,
+            x + pad + 25.,
             (x + 121.).min(cx - gap - 32.),
             y,
             if muted { 0. } else { volume },
-            self.hover == 89,
+            89,
         );
         let (pos, dur) = (p.pos(), p.duration());
         let cy = y + 39.;
@@ -538,8 +613,8 @@ impl App {
             x + margin,
             end - margin,
             cy,
-            pos / dur.max(0.001),
-            self.hover == 84,
+            p.scrub_position.map_or(pos / dur.max(0.001), f64::from),
+            84,
         );
         for (mut r, id) in [(p.track, 84), (p.volume_track, 89)] {
             r.left -= 10.;
@@ -631,9 +706,15 @@ fn playback() -> Result<()> {
             assert_eq!(p.scan.unwrap().0, 2);
             p.control(82)?;
             assert!(!p.paused && p.scan.is_none());
-            p.dragging = 89;
+            p.begin_drag(89, p.volume_track.left);
             p.scrub((p.volume_track.left + p.volume_track.right) / 2.);
             assert!((p.sound().unwrap().0 - 0.5).abs() < 0.01);
+            p.end_drag();
+            p.begin_drag(84, p.track.left);
+            p.drag_to((p.track.left + p.track.right) * 0.5);
+            assert!((p.scrub_position.unwrap() - 0.5).abs() < 0.01);
+            p.end_drag();
+            assert!(p.scrub_position.is_none());
             a.action(h, if idx == 0 { 25 } else { 24 });
             assert!(a.player.is_none());
         }

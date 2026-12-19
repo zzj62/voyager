@@ -72,7 +72,7 @@ foreach($ext in $extensions){
 }
 Set-VistaValue $apps 'voyager' $caps
 Set-VistaValue $entry 'DisplayName' 'voyager'
-Set-VistaValue $entry 'DisplayVersion' '0.3.2'
+Set-VistaValue $entry 'DisplayVersion' '0.3.3'
 Set-VistaValue $entry 'DisplayIcon' $icon
 Set-VistaValue $entry 'InstallLocation' $root
 Set-VistaValue $entry 'UninstallString' ('"'+$env:SystemRoot+'\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -File "'+$root+'\Instalar.ps1" -Desinstalar')

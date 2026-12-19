@@ -8,6 +8,7 @@ mod markup;
 mod media;
 mod native;
 mod pdf;
+mod sound;
 mod surface;
 mod tiles;
 mod timeline;
@@ -1272,6 +1273,11 @@ unsafe fn run() -> Result<()> {
                 a.query,
                 a.search_status
             ),
+            WM_TIMER if w == 8 => {
+                if !a.player.as_ref().is_some_and(video::Player::animating) {
+                    let _ = KillTimer(Some(h), 8);
+                }
+            }
             WM_TIMER if w == 7 => {
                 if !a.player.as_mut().is_some_and(video::Player::scan_tick) {
                     let _ = KillTimer(Some(h), 7);
@@ -1369,7 +1375,7 @@ unsafe fn run() -> Result<()> {
                         &a.key.0,
                         a.window,
                         a.epoch.load(Ordering::Acquire),
-                        a.sound,
+                        sound::load().or(a.sound),
                     ) {
                         Ok(p) => a.player = Some(p),
                         Err(e) => a.video_error(e),
@@ -1796,7 +1802,8 @@ unsafe fn run() -> Result<()> {
                 let id = hit();
                 if matches!(id, 84 | 89) {
                     if let Some(p) = &mut a.player {
-                        p.dragging = id;
+                        p.begin_drag(id, x);
+                        SetTimer(Some(h), 8, 15, None);
                         p.scrub(x);
                         let _ = SetCapture(h);
                     }
@@ -1809,13 +1816,15 @@ unsafe fn run() -> Result<()> {
                 if let Some(p) = &mut a.player {
                     p.wake();
                     if p.dragging != 0 {
-                        p.scrub(x)
+                        p.drag_to(x);
+                        SetTimer(Some(h), 8, 15, None);
                     }
                 }
             }
             WM_LBUTTONUP | WM_CAPTURECHANGED if a.movie => {
                 if let Some(p) = &mut a.player {
-                    p.dragging = 0
+                    p.end_drag();
+                    SetTimer(Some(h), 8, 15, None);
                 }
                 if m == WM_LBUTTONUP {
                     let _ = ReleaseCapture();

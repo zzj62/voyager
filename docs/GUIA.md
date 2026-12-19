@@ -2,7 +2,7 @@
 
 [Descargar para Windows x64](https://github.com/zzj62/voyager/releases/latest/download/voyager-Setup-x64.exe) · [Ver las versiones](https://github.com/zzj62/voyager/releases) · [Volver al proyecto](../README.md)
 
-Las cuatro capturas muestran la interfaz de voyager 0.3.1 con archivos de ejemplo. Puedes seguir los pasos con tus propias imágenes, vídeos y documentos.
+Las capturas muestran la interfaz de voyager con archivos de ejemplo. Puedes seguir los pasos con tus propias imágenes, vídeos y documentos.
 
 ## 1. Instalar y abrir un archivo
 
@@ -39,7 +39,7 @@ Pulsa el botón junto a los tres círculos de colores para mostrar las miniatura
 
 ## 4. Controlar un vídeo
 
-![Vídeo de un bosque en reproducción. La barra oscura muestra el volumen, los controles de transporte y seis segundos restantes.](video.png)
+![Vídeo de un bosque en reproducción. La barra oscura muestra el volumen, los controles de transporte y el tiempo restante.](video.png)
 
 Mueve el puntero sobre el vídeo para mostrar la barra. Desde la versión 0.3.2, la barra queda fija en la parte inferior. Puedes arrastrar el volumen y el progreso sin moverla. Para ocultarla durante la reproducción, deja el puntero quieto fuera de la barra.
 
@@ -52,6 +52,14 @@ Mueve el puntero sobre el vídeo para mostrar la barra. Desde la versión 0.3.2,
 | Línea inferior | Arrastrar el cursor a otro instante. A la izquierda aparece el tiempo transcurrido y a la derecha el restante. |
 
 Usa **←** y **→** para saltar cinco segundos. Con **Ctrl+←** y **Ctrl+→** cambias de vídeo. Si un archivo no se reproduce, comprueba los códecs disponibles en Windows. Dos vídeos con la misma extensión pueden usar códecs distintos.
+
+### Recordar el volumen
+
+Ajusta el volumen con la rueda, las flechas ↑ y ↓ o la burbuja junto al altavoz. Al pulsar una burbuja, se ensancha y deja ver la pista a través del cristal. Suéltala para fijar el valor. La barra permanece en su sitio.
+
+![El deslizador de volumen de voyager ampliado durante el arrastre](volumen.png)
+
+El volumen y el silencio se guardan por separado para tu usuario de Windows. Si silencias un vídeo con **M** y cierras la aplicación, el siguiente vídeo empezará silenciado. Vuelve a pulsar **M** para recuperar el nivel que habías elegido.
 
 ## Desinstalar
 

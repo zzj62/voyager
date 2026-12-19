@@ -493,3 +493,158 @@ impl Canvas {
         Ok(())
     }
 }
+
+// Rasterize only the lens, in physical pixels. The rest of the track stays in Direct2D.
+impl Canvas {
+    pub unsafe fn glass_slider(
+        &self,
+        track: R,
+        fraction: f64,
+        lift: f32,
+        velocity: f32,
+        hover: bool,
+        frame: Option<&Frame>,
+        area: R,
+    ) {
+        let cy = track.top + 15.;
+        let len = track.right - track.left;
+        let fill = len * fraction.clamp(0., 1.) as f32;
+        let cx = track.left + fill;
+        let rail = 3.1 + 0.45 * lift;
+        self.pill(
+            rect(track.left, cy - rail, len, 2. * rail),
+            rail,
+            0xffffff,
+            0.24,
+        );
+        if fill > 0. {
+            self.pill(
+                rect(track.left, cy - rail, fill, 2. * rail),
+                rail,
+                0xffffff,
+                0.98,
+            )
+        }
+        let over = if hover { (1. - lift).max(0.) } else { 0. };
+        let radius = 8.7 + 3.9 * lift + 0.8 * over - velocity.abs() * 0.8;
+        let flat = 2.7 + 1.6 * lift + velocity.abs() * 3.;
+        let hw = radius + flat;
+        for i in 1..=5 {
+            let pad = i as f32 * (0.8 + lift * 0.4);
+            self.pill(
+                rect(
+                    cx - hw - pad,
+                    cy - radius - pad + 1.5 + lift,
+                    2. * (hw + pad),
+                    2. * (radius + pad),
+                ),
+                radius + pad,
+                0,
+                0.045,
+            );
+        }
+        let mut dpi = 96.;
+        let mut other = 96.;
+        self.rt.GetDpi(&mut dpi, &mut other);
+        let scale = (dpi / 96.).clamp(1.5, 4.);
+        let w = ((hw + 1.) * 2. * scale).ceil() as u32;
+        let h = ((radius + 1.) * 2. * scale).ceil() as u32;
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        // Tint the refracted track using the same video region as the glass panel.
+        let mut tint = [45., 43., 42.];
+        if let Some(f) = frame.filter(|_| contains(area, cx, cy)) {
+            for dy in [-8., 0., 8.] {
+                for dx in [-10., 0., 10.] {
+                    let u = (((cx + dx - area.left) * f.w as f32 / (area.right - area.left))
+                        as u32)
+                        .min(f.w - 1);
+                    let v = (((cy + dy - area.top) * f.h as f32 / (area.bottom - area.top)) as u32)
+                        .min(f.h - 1);
+                    let at = ((v * f.w + u) * 4) as usize;
+                    for k in 0..3 {
+                        tint[k] += f.data[at + k] as f32 * 0.022;
+                    }
+                }
+            }
+        }
+        for j in 0..h {
+            let y = (j as f32 + 0.5 - h as f32 * 0.5) / scale;
+            for i in 0..w {
+                let x = (i as f32 + 0.5 - w as f32 * 0.5) / scale;
+                let dx = x - x.clamp(-flat, flat);
+                let dist = (dx * dx + y * y).sqrt();
+                let edge = radius - dist;
+                let alpha = (edge * scale + 0.5).clamp(0., 1.);
+                if alpha == 0. {
+                    continue;
+                }
+                let nx = dx / radius;
+                let ny = y / radius;
+                let rim = (dist / radius).min(1.).powi(5);
+                // Bend both edges of the rail toward the inside of the capsule.
+                let sx = x * (0.76 + rim * 0.57) + velocity * 1.5;
+                let sy = y * (0.65 + rim * 0.9);
+                let track_dist = ((sx + cx) - (sx + cx).clamp(track.left, track.right)).hypot(sy);
+                let coverage = (rail + 0.6 - track_dist).clamp(0., 1.);
+                let light = (-0.54 * nx - 0.84 * ny + velocity * 0.18).clamp(-1., 1.);
+                let highlight = (light.max(0.).powi(4) + (-light).max(0.).powi(6) * 0.82) * rim;
+                let shine = ((1. - ((ny + 0.67) * 5.).abs()).max(0.)
+                    * (1. - (nx + 0.18).abs()).max(0.))
+                .powi(2);
+                let gloss = (highlight * 1.3
+                    + shine * 0.7
+                    + rim * 0.22
+                    + if edge < 0.7 { 0.35 } else { 0. })
+                .min(1.);
+                let milk =
+                    (0.94 - 0.78 * lift - 0.16 * over - 0.31 * rim + ny * 0.09).clamp(0., 1.);
+                let at = ((j * w + i) * 4) as usize;
+                for k in 0..3 {
+                    let split = (0.5 - sx + (1. - k as f32) * rim * 1.6).clamp(0., 1.);
+                    let rail_color = 0.25 + split * 0.75;
+                    let base = tint[k] + (255. - tint[k]) * coverage * rail_color;
+                    let body = (base + (252. - base) * milk) * (1. - 0.45 * rim);
+                    pixels[at + k] = ((body + (255. - body) * gloss) * alpha).round() as u8;
+                }
+                pixels[at + 3] = (255. * alpha).round() as u8;
+            }
+        }
+        let dest = rect(
+            cx - w as f32 / (2. * scale),
+            cy - h as f32 / (2. * scale),
+            w as f32 / scale,
+            h as f32 / scale,
+        );
+        if let Ok(b) = self.rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: w,
+                height: h,
+            },
+            Some(pixels.as_ptr().cast()),
+            w * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.,
+                dpiY: 96.,
+            },
+        ) {
+            self.rt.DrawBitmap(
+                &b,
+                Some(&dest),
+                1.,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            )
+        } else {
+            self.pill(
+                rect(cx - hw, cy - radius, hw * 2., radius * 2.),
+                radius,
+                0xffffff,
+                1.,
+            )
+        }
+    }
+}
