@@ -14,6 +14,8 @@ Para probarlo con una foto, haz clic derecho en el archivo y elige **Abrir con �
 
 Gira la rueda sobre la zona que quieres ampliar. Arrastra la imagen para desplazarte, pulsa **Ctrl+1** para verla a tamaño real y **Ctrl+0** para encajarla en la ventana. Las flechas izquierda y derecha cambian de archivo.
 
+Para cambiar entre claro y oscuro, pulsa el **círculo bicolor** junto a los tres puntos, elige **Modo oscuro** en el menú o usa **Ctrl+D**. Voyager recuerda tu elección al abrir otras fotos o PDF. El tema cambia el fondo y los controles del visor. Los colores del archivo se conservan.
+
 ## 2. Dibujar una flecha y guardar una copia
 
 ![Modo oscuro con la herramienta Flecha elegida, el color azul activo y una flecha que señala las aves.](edicion.png)
@@ -55,11 +57,13 @@ Usa **←** y **→** para saltar cinco segundos. Con **Ctrl+←** y **Ctrl+→*
 
 ### Recordar el volumen
 
-Ajusta el volumen con la rueda, las flechas ↑ y ↓ o la burbuja junto al altavoz. Al pulsar una burbuja, se ensancha y deja ver la pista a través del cristal. Suéltala para fijar el valor. La barra permanece en su sitio.
+Ajusta el volumen con la rueda, las flechas ↑ y ↓ o el deslizador junto al altavoz. Al pulsar el tirador blanco, se amplía y deja ver la pista a través del cristal. Al soltarlo recupera su tamaño. La barra de progreso funciona igual.
 
 ![El deslizador de volumen de voyager ampliado durante el arrastre](volumen.png)
 
 El volumen y el silencio se guardan por separado para tu usuario de Windows. Si silencias un vídeo con **M** y cierras la aplicación, el siguiente vídeo empezará silenciado. Vuelve a pulsar **M** para recuperar el nivel que habías elegido.
+
+Los tiradores de volumen y progreso rebotan al pulsarlos y soltarlos. La posición que eliges se mantiene durante la animación. Por defecto, Voyager respeta la opción de animaciones de Windows. Para cambiar solo este efecto, guarda `on` u `off` en `%LOCALAPPDATA%\VoyagerVistaPrevia\slider-motion.txt` y abre el vídeo de nuevo. Si quitas ese archivo, Voyager volverá a seguir la preferencia del sistema.
 
 ## Desinstalar
 

@@ -1,9 +1,31 @@
 use super::*;
 use std::os::windows::ffi::OsStringExt;
 use windows::Win32::{
+    Graphics::Dwm::DwmFlush,
     System::{DataExchange::*, Memory::*},
     UI::{Controls::Dialogs::*, Shell::*},
 };
+
+// Wait for composition away from the input thread. A draw can request at most
+// one pending refresh. With no active spring the worker sleeps on recv().
+pub fn animation_clock(hwnd: HWND) -> SyncSender<()> {
+    let (tx, rx) = sync_channel(1);
+    let window = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            let start = Instant::now();
+            if unsafe { DwmFlush() }.is_err() || start.elapsed().as_micros() < 500 {
+                // Some remote or noncomposited sessions return immediately.
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            if !unsafe { InvalidateRect(Some(HWND(window as _)), None, false) }.as_bool() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -81,7 +103,7 @@ pub unsafe fn drops(h: HDROP) -> Vec<PathBuf> {
     DragFinish(h);
     files
 }
-pub unsafe fn menu(hwnd: HWND, pdf: bool) -> usize {
+pub unsafe fn menu(hwnd: HWND, pdf: bool, dark: bool) -> usize {
     let Ok(m) = CreatePopupMenu() else { return 0 };
     for (id, s) in [
         (10, "Abrir…    Ctrl+O"),
@@ -91,7 +113,7 @@ pub unsafe fn menu(hwnd: HWND, pdf: bool) -> usize {
         (13, "Mostrar en el Explorador"),
         (14, "Imprimir original con Windows    Ctrl+P"),
         (15, "Reconocer y copiar texto"),
-        (16, "Alternar claro / oscuro"),
+        (16, "Modo oscuro\tCtrl+D"),
         (17, "Interpolación lineal / píxeles"),
         (18, "Pantalla completa    F11"),
         (19, "Ajustar    Ctrl+0"),
@@ -102,7 +124,12 @@ pub unsafe fn menu(hwnd: HWND, pdf: bool) -> usize {
         (24, "Anterior"),
         (25, "Siguiente"),
     ] {
-        let _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(s));
+        let flags = if id == 16 && dark {
+            MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        let _ = AppendMenuW(m, flags, id, &HSTRING::from(s));
     }
     if pdf {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
@@ -201,7 +228,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             };
             return LRESULT(if edge != 0 {
                 edge
-            } else if y < 59. && x > 135. && x < b - if b > 670. { 310. } else { 189. } {
+            } else if y < 59. && x > 135. && x < toolbar_start(b) - 8. {
                 HTCAPTION
             } else {
                 HTCLIENT

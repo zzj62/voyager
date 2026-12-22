@@ -1,16 +1,7 @@
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use crate::preferences;
+use std::{fs, io, path::Path};
 
 pub type Sound = (f64, bool);
-
-fn location() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("VoyagerVistaPrevia/volume.txt"))
-}
 
 fn read(path: &Path) -> Option<Sound> {
     let data = fs::read_to_string(path).ok()?;
@@ -26,24 +17,14 @@ fn write(path: &Path, (v, mute): Sound) -> io::Result<()> {
     if !(0.0..=1.0).contains(&v) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?
-    }
-    // Independent windows can update their volume without partially overwriting another value.
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, format!("{v} {mute}"))?;
-    let result = fs::rename(&tmp, path);
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+    preferences::write(path, &format!("{v} {mute}"))
 }
 
 pub fn load() -> Option<Sound> {
-    read(&location()?)
+    read(&preferences::location("volume.txt")?)
 }
 pub fn save(sound: Sound) {
-    if let Some(path) = location() {
+    if let Some(path) = preferences::location("volume.txt") {
         let _ = write(&path, sound);
     }
 }

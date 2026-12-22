@@ -8,6 +8,8 @@ mod markup;
 mod media;
 mod native;
 mod pdf;
+mod preferences;
+mod slider_motion;
 mod sound;
 mod surface;
 mod tiles;
@@ -35,6 +37,12 @@ use windows::{
 };
 const READY: u32 = WM_APP + 1;
 type Image = Arc<Frame>;
+
+// Keep the draggable title clear of every button, even on compact windows.
+fn toolbar_start(w: f32) -> f32 {
+    w - if w > 670. { 343. } else { 220. }
+}
+
 #[derive(Default)]
 struct App {
     player: Option<video::Player>,
@@ -354,6 +362,18 @@ impl App {
         self.magnify((from + (target - from) * 0.18) / from, x, y);
         SetTimer(Some(h), 5, 10, None);
     }
+    unsafe fn window_buttons(&mut self, c: &Canvas) {
+        for (i, col) in [0xff5f57, 0xffbd2e, 0x28c840].iter().enumerate() {
+            let x = 22. + i as f32 * 21.;
+            let r = rect(x - 10., 20., 20., 20.);
+            c.pill(rect(x - 6.5, 23.5, 13., 13.), 6.5, *col, 1.);
+            self.buttons.push((r, i + 1));
+            if (1..=3).contains(&self.hover) {
+                c.text(r, ["×", "−", "+"][i], 2, 0x422622)
+            }
+        }
+    }
+
     unsafe fn draw(&mut self, c: &mut Canvas, w: f32, h: f32, d: f32, early: bool) {
         self.buttons.clear();
         if self.movie {
@@ -573,17 +593,8 @@ impl App {
             c.rt.PopAxisAlignedClip();
             self.buttons.push((rect(side - 5., 63., 8., h - 68.), 42))
         }
-        for (i, col) in [0xff5f57, 0xffbd2e, 0x28c840].iter().enumerate() {
-            let x = 22. + i as f32 * 21.;
-            let r = rect(x - 10., 20., 20., 20.);
-            c.pill(rect(x - 6.5, 23.5, 13., 13.), 6.5, *col, 1.);
-            self.buttons.push((r, i + 1));
-            if (1..=3).contains(&self.hover) {
-                c.text(r, ["×", "−", "+"][i], 2, 0x422622)
-            }
-        }
-        let wide = w > 670.;
-        let start = w - if wide { 301. } else { 181. };
+        self.window_buttons(c);
+        let start = toolbar_start(w);
         let mut title = self
             .key
             .0
@@ -685,7 +696,7 @@ impl App {
                 (6, "\u{e710}", 35.),
             ],
         );
-        if wide {
+        if w > 670. {
             group(
                 start + 134.,
                 12.,
@@ -696,7 +707,7 @@ impl App {
                 ],
             )
         }
-        group(w - 49., 12., &[(7, "\u{e712}", 39.)]);
+        group(w - 86., 12., &[(16, "", 38.), (7, "\u{e712}", 38.)]);
         if self.editing {
             let y = 63.
                 - self.tools_anim.map_or(0., |start| {
@@ -794,7 +805,11 @@ impl App {
                 (self.area.top + self.area.bottom) / 2.,
             ),
             7 => {
-                let a = menu(h, ext(&self.key.0) == "pdf" && self.frame.is_some());
+                let a = menu(
+                    h,
+                    ext(&self.key.0) == "pdf" && self.frame.is_some(),
+                    self.dark,
+                );
                 self.action(h, a)
             }
             10 => {
@@ -986,7 +1001,15 @@ impl App {
                     });
                 }
             }
-            16 => self.dark = !self.dark,
+            16 => {
+                self.dark = !self.dark;
+                if !cfg!(test) && preferences::save_dark(self.dark).is_err() {
+                    alert(
+                        h,
+                        "Se cambió el tema, pero no se pudo guardar para la próxima vez.",
+                    );
+                }
+            }
             17 => self.pixel = !self.pixel,
             18 => {
                 let mut r = RECT::default();
@@ -1120,6 +1143,7 @@ unsafe fn run() -> Result<()> {
     status.dwLength = std::mem::size_of_val(&status) as _;
     let _ = windows::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut status);
     let mut a = App {
+        dark: preferences::dark(),
         budget: (status.ullAvailPhys / 24).clamp(64000000, 240000000) as usize,
         sidebar: 162.,
         scale: 1.,
@@ -1212,6 +1236,7 @@ unsafe fn run() -> Result<()> {
     let mut full = false;
     let mut scanned = PathBuf::new();
     let mut interaction = None;
+    let mut slider_clock = None;
     let (mut gif_epoch, mut gif_pos) = (0, 0usize);
     let (mut gif, (gt, gr)) = (
         animation::Sequence::new(),
@@ -1273,11 +1298,6 @@ unsafe fn run() -> Result<()> {
                 a.query,
                 a.search_status
             ),
-            WM_TIMER if w == 8 => {
-                if !a.player.as_ref().is_some_and(video::Player::animating) {
-                    let _ = KillTimer(Some(h), 8);
-                }
-            }
             WM_TIMER if w == 7 => {
                 if !a.player.as_mut().is_some_and(video::Player::scan_tick) {
                     let _ = KillTimer(Some(h), 7);
@@ -1370,6 +1390,10 @@ unsafe fn run() -> Result<()> {
                     continue;
                 }
                 let time = Instant::now();
+                if a.player.as_ref().is_some_and(|p| p.animating(time)) && !IsIconic(h).as_bool() {
+                    let clock = slider_clock.get_or_insert_with(|| animation_clock(h));
+                    let _ = clock.try_send(());
+                }
                 if a.movie && a.player.is_none() && a.err.is_empty() {
                     match video::Player::open(
                         &a.key.0,
@@ -1511,12 +1535,17 @@ unsafe fn run() -> Result<()> {
                             keys[17] = 128;
                             keys
                         })?;
+                        // Ctrl+D is a single toggle even if the key repeats.
+                        PostMessageW(Some(h), WM_KEYDOWN, WPARAM(68), LPARAM(0))?;
+                        PostMessageW(Some(h), WM_KEYDOWN, WPARAM(68), LPARAM(1 << 30))?;
                         PostMessageW(Some(h), WM_KEYDOWN, WPARAM(70), LPARAM(0))?;
                         for ch in "1998 de".chars() {
                             PostMessageW(Some(h), WM_CHAR, WPARAM(ch as _), LPARAM(0))?;
                         }
                         PostMessageW(Some(h), WM_KEYDOWN, WPARAM(13), LPARAM(0))?;
                     } else if stage == 1 && a.pos() == 1997 {
+                        assert!(a.dark);
+                        assert!(a.buttons.iter().any(|(_, id)| *id == 16));
                         stage = 2;
                         a.side = true;
                         a.progress = 1.;
@@ -1528,7 +1557,6 @@ unsafe fn run() -> Result<()> {
                         stage = 3;
                         a.searching = false;
                         a.editing = true;
-                        a.dark = true;
                         let _ = InvalidateRect(Some(h), None, false);
                     } else if stage == 3 {
                         c.surface.as_ref().unwrap().snapshot("target/dark.png")?;
@@ -1712,6 +1740,7 @@ unsafe fn run() -> Result<()> {
                 let id = match w {
                     79 if ctrl => 10,
                     83 if ctrl => 11,
+                    68 if ctrl && l & (1 << 30) == 0 => 16,
                     70 if ctrl && ext(&a.key.0) == "pdf" => 50,
                     67 if ctrl && (a.selection.is_some() || ext(&a.key.0) == "pdf") => 51,
                     67 if ctrl => 81,
@@ -1788,7 +1817,7 @@ unsafe fn run() -> Result<()> {
                     a.zoom_by(h, 1.15f32.powf(n), p.x as f32 / d, p.y as f32 / d)
                 }
             }
-            WM_LBUTTONDBLCLK if a.movie => {
+            WM_LBUTTONDBLCLK if a.movie && !matches!(hit(), 84 | 89) => {
                 let id = hit();
                 if matches!(id, 91 | 92) {
                     a.video_action(h, id)
@@ -1798,12 +1827,11 @@ unsafe fn run() -> Result<()> {
                     a.action(h, 18)
                 }
             }
-            WM_LBUTTONDOWN if a.movie => {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if a.movie => {
                 let id = hit();
                 if matches!(id, 84 | 89) {
                     if let Some(p) = &mut a.player {
                         p.begin_drag(id, x);
-                        SetTimer(Some(h), 8, 15, None);
                         p.scrub(x);
                         let _ = SetCapture(h);
                     }
@@ -1817,14 +1845,12 @@ unsafe fn run() -> Result<()> {
                     p.wake();
                     if p.dragging != 0 {
                         p.drag_to(x);
-                        SetTimer(Some(h), 8, 15, None);
                     }
                 }
             }
             WM_LBUTTONUP | WM_CAPTURECHANGED if a.movie => {
                 if let Some(p) = &mut a.player {
                     p.end_drag();
-                    SetTimer(Some(h), 8, 15, None);
                 }
                 if m == WM_LBUTTONUP {
                     let _ = ReleaseCapture();

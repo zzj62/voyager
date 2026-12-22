@@ -46,7 +46,8 @@ El reproductor usa Windows MediaPlayer y Direct3D 11. Se registran MP4, M4V, MOV
 | Editar | Ctrl+R gira. La barra permite voltear, pasar a gris y elegir azul o rojo. Ctrl+Z y Ctrl+Y deshacen y rehacen |
 | Exportar | Ctrl+S y Ctrl+Mayús+S exportan la imagen o página actual. Escribe .jpg para JPEG o .png para PNG |
 | Imprimir | Ctrl+P invoca la acción de impresión de Windows para el original. Depende de la asociación instalada |
-| Ventana | F11 expande al monitor, Esc sale del modo. Menú para cambiar tema, fondo o interpolación |
+| Tema | En fotos y PDF, pulsa el círculo bicolor junto a los tres puntos o Ctrl+D. La elección se guarda para la próxima vez |
+| Ventana | F11 expande al monitor, Esc sale del modo. Menú para cambiar el fondo de transparencia o la interpolación |
 
 Los PDF protegidos solicitan la contraseña con entrada enmascarada. Se mantiene en memoria durante la sesión. La última página de cada PDF se guarda al cerrar o cambiar de documento en LocalAppData/VoyagerVistaPrevia/Reading con una huella de la ruta. Los documentos abiertos se notifican a Recientes de Windows. Las pruebas desactivan ambas funciones.
 

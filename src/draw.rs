@@ -30,7 +30,7 @@ pub struct Canvas {
     pub surface: Option<surface::Surface>,
     brush: ID2D1SolidColorBrush,
     fonts: Vec<IDWriteTextFormat>,
-    video_bitmap: Option<ID2D1Bitmap>,
+    video_bitmap: Option<(std::sync::Weak<Frame>, ID2D1Bitmap)>,
     textures: Vec<(Arc<Frame>, ID2D1Bitmap)>,
     pub dark: bool,
 }
@@ -205,12 +205,17 @@ impl Canvas {
             None,
         )
     }
-    pub unsafe fn video(&mut self, f: &Frame, r: R) -> Result<()> {
-        if let Some(b) = self.video_bitmap.as_ref().filter(|b| {
+    pub unsafe fn video(&mut self, f: &Arc<Frame>, r: R) -> Result<()> {
+        // A slider can animate several times per video frame. A weak identity
+        // lets the decoder keep reusing its pixel buffer via Arc::try_unwrap.
+        if let Some((source, b)) = self.video_bitmap.as_mut().filter(|(_, b)| {
             let size = b.GetPixelSize();
             size.width == f.w && size.height == f.h
         }) {
-            b.CopyFromMemory(None, f.data.as_ptr().cast(), f.w * 4)?;
+            if source.as_ptr() != Arc::as_ptr(f) {
+                b.CopyFromMemory(None, f.data.as_ptr().cast(), f.w * 4)?;
+                *source = Arc::downgrade(f);
+            }
         } else {
             let b = self.rt.CreateBitmap(
                 D2D_SIZE_U {
@@ -228,10 +233,10 @@ impl Canvas {
                     dpiY: 96.,
                 },
             )?;
-            self.video_bitmap = Some(b);
+            self.video_bitmap = Some((Arc::downgrade(f), b));
         }
         self.rt.DrawBitmap(
-            self.video_bitmap.as_ref().unwrap(),
+            &self.video_bitmap.as_ref().unwrap().1,
             Some(&r),
             1.,
             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
@@ -308,15 +313,15 @@ impl Canvas {
     // Muestrea la imagen detrás del control en una cuadrícula de 3 DIP.
     // El desplazamiento radial se concentra en los últimos píxeles de la cápsula.
     pub unsafe fn frost(&self, r: R, area: R, f: &Frame) {
-        self.frost_round(r, area, f, 18.)
+        self.frost_round(r, area, f, 18.);
     }
-    pub unsafe fn frost_round(&self, r: R, area: R, f: &Frame, corner: f32) {
+    pub unsafe fn frost_round(&self, r: R, area: R, f: &Frame, corner: f32) -> Option<Frost> {
         if r.bottom <= area.top
             || r.right <= area.left
             || r.left >= area.right
             || r.top >= area.bottom
         {
-            return;
+            return None;
         }
         let w = ((r.right - r.left) / 3.).ceil() as u32;
         let h = ((r.bottom - r.top) / 3.).ceil() as u32;
@@ -394,6 +399,44 @@ impl Canvas {
                 None,
             )
         }
+        Some(Frost {
+            area: r,
+            w,
+            h,
+            data,
+        })
+    }
+}
+
+// Keep the panel's existing premultiplied samples for the active lens. No
+// second blur or readback from the render target during scrubbing.
+pub struct Frost {
+    area: R,
+    w: u32,
+    h: u32,
+    data: Vec<u8>,
+}
+
+impl Frost {
+    fn sample(&self, x: f32, y: f32) -> [f32; 3] {
+        // Match DrawBitmap's linear filter, including its half-texel offset.
+        let axis = |p: f32, start: f32, end: f32, n: u32| {
+            let t = ((p - start) * n as f32 / (end - start) - 0.5).clamp(0., (n - 1) as f32);
+            (t as u32, (t as u32 + 1).min(n - 1), t.fract())
+        };
+        let (l, r, dx) = axis(x, self.area.left, self.area.right, self.w);
+        let (t, b, dy) = axis(y, self.area.top, self.area.bottom, self.h);
+        let channel = |k: usize| {
+            let at = |i, j| self.data[((j * self.w + i) * 4) as usize + k] as f32;
+            let row = |j| at(l, j) * (1. - dx) + at(r, j) * dx;
+            row(t) * (1. - dy) + row(b) * dy
+        };
+        // Dark glass, then the frosted video, then the panel's dark overlay, BGRA.
+        let keep = 1. - channel(3) / 255.;
+        std::array::from_fn(|k| {
+            let glass = [52., 50., 50.][k] * keep + channel(k);
+            glass * 0.72 + [20., 16., 16.][k] * 0.28
+        })
     }
 }
 
@@ -445,6 +488,13 @@ impl Canvas {
                 stroke(-7., -7., 3., -7.);
                 stroke(3., -7., 3., -5.)
             }
+            16 => {
+                outline(-7.5, -7.5, 15., 15., 7.5);
+                self.rt
+                    .PushAxisAlignedClip(&rect(x, y - 8., 8., 16.), D2D1_ANTIALIAS_MODE_ALIASED);
+                self.pill(rect(x - 7.5, y - 7.5, 15., 15.), 7.5, fg, 1.);
+                self.rt.PopAxisAlignedClip();
+            }
             22 => {
                 stroke(-8., 7., -6., 2.);
                 stroke(-6., 2., 4., -8.);
@@ -494,79 +544,117 @@ impl Canvas {
     }
 }
 
-// Rasterize only the lens, in physical pixels. The rest of the track stays in Direct2D.
+// Track bounds include both end caps. The same inset is used for painting,
+// absolute clicks and relative drags, independent of the animated lens size.
+#[derive(Clone, Copy, Default)]
+pub struct SliderTrack {
+    pub bounds: R,
+}
+
+impl SliderTrack {
+    const HALF_WIDTH: f32 = 11.;
+    const RADIUS: f32 = 8.75;
+
+    pub fn new(left: f32, right: f32, cy: f32) -> Self {
+        Self {
+            bounds: rect(
+                left,
+                cy - 15.,
+                (right - left).max(2. * Self::HALF_WIDTH + 1.),
+                30.,
+            ),
+        }
+    }
+
+    fn travel(self) -> f32 {
+        (self.bounds.right - self.bounds.left - 2. * Self::HALF_WIDTH).max(1.)
+    }
+
+    pub fn center(self, value: f64) -> f32 {
+        self.bounds.left + Self::HALF_WIDTH + self.travel() * value.clamp(0., 1.) as f32
+    }
+
+    pub fn value(self, x: f32) -> f32 {
+        ((x - self.center(0.)) / self.travel()).clamp(0., 1.)
+    }
+
+    pub fn grab_offset(self, x: f32, value: f64) -> f32 {
+        let delta = x - self.center(value);
+        if delta.abs() < Self::HALF_WIDTH {
+            delta
+        } else {
+            0.
+        }
+    }
+}
+
 impl Canvas {
     pub unsafe fn glass_slider(
         &self,
-        track: R,
+        track: SliderTrack,
         fraction: f64,
-        lift: f32,
-        velocity: f32,
-        hover: bool,
-        frame: Option<&Frame>,
-        area: R,
+        pose: slider_motion::ThumbPose,
+        frost: Option<&Frost>,
     ) {
-        let cy = track.top + 15.;
-        let len = track.right - track.left;
-        let fill = len * fraction.clamp(0., 1.) as f32;
-        let cx = track.left + fill;
-        let rail = 3.1 + 0.45 * lift;
-        self.pill(
-            rect(track.left, cy - rail, len, 2. * rail),
-            rail,
-            0xffffff,
-            0.24,
-        );
-        if fill > 0. {
-            self.pill(
-                rect(track.left, cy - rail, fill, 2. * rail),
-                rail,
-                0xffffff,
-                0.98,
-            )
-        }
-        let over = if hover { (1. - lift).max(0.) } else { 0. };
-        let radius = 8.7 + 3.9 * lift + 0.8 * over - velocity.abs() * 0.8;
-        let flat = 2.7 + 1.6 * lift + velocity.abs() * 3.;
-        let hw = radius + flat;
-        for i in 1..=5 {
-            let pad = i as f32 * (0.8 + lift * 0.4);
-            self.pill(
-                rect(
-                    cx - hw - pad,
-                    cy - radius - pad + 1.5 + lift,
-                    2. * (hw + pad),
-                    2. * (radius + pad),
-                ),
-                radius + pad,
-                0,
-                0.045,
+        let slider_motion::ThumbPose {
+            lift,
+            glass,
+            stretch: velocity,
+        } = pose;
+        let r = track.bounds;
+        let cy = (r.top + r.bottom) * 0.5;
+        let cx = track.center(fraction);
+        let rail = 3.25;
+        let muted = 0.18;
+        // A 6.5 pt track with a white fill. Clip a full capsule so that the
+        // split is straight, including when it shows through the moving thumb.
+        let groove = rect(r.left, cy - rail, r.right - r.left, rail * 2.);
+        self.pill(groove, rail, 0xffffff, muted);
+        let split = r.left + fraction.clamp(0., 1.) as f32 * (r.right - r.left);
+        if split > r.left {
+            self.rt.PushAxisAlignedClip(
+                &rect(r.left - 1., r.top, split - r.left + 1., 30.),
+                D2D1_ANTIALIAS_MODE_ALIASED,
             );
+            self.pill(groove, rail, 0xffffff, 1.);
+            self.rt.PopAxisAlignedClip();
         }
+        let radius = SliderTrack::RADIUS + 3.75 * lift - velocity.abs() * 0.7;
+        let hw = SliderTrack::HALF_WIDTH + 5. * lift + velocity.abs() * 2.4;
+        let flat = hw - radius;
+        let shape = |pad: f32, dy: f32| {
+            rect(
+                cx - hw - pad,
+                cy - radius - pad + dy,
+                2. * (hw + pad),
+                2. * (radius + pad),
+            )
+        };
+        // Soft contact shadow, slightly heavier below the thumb.
+        for (pad, opacity) in [
+            (5., 0.012),
+            (4., 0.018),
+            (3., 0.032),
+            (2., 0.046),
+            (1., 0.064),
+        ] {
+            let pad = pad * (1. + 0.3 * lift);
+            self.pill(shape(pad, 0.75 + lift), radius + pad, 0, opacity);
+        }
+        // Both resting sliders are solid white vectors, even on hover. Only
+        // the pressed lens needs a bitmap or any per-pixel work.
+        if glass == 0. {
+            self.pill(shape(0., 0.), radius, 0xffffff, 1.);
+            return;
+        }
+
         let mut dpi = 96.;
         let mut other = 96.;
         self.rt.GetDpi(&mut dpi, &mut other);
-        let scale = (dpi / 96.).clamp(1.5, 4.);
+        let scale = (dpi / 96.).clamp(2., 4.);
         let w = ((hw + 1.) * 2. * scale).ceil() as u32;
         let h = ((radius + 1.) * 2. * scale).ceil() as u32;
         let mut pixels = vec![0u8; (w * h * 4) as usize];
-        // Tint the refracted track using the same video region as the glass panel.
-        let mut tint = [45., 43., 42.];
-        if let Some(f) = frame.filter(|_| contains(area, cx, cy)) {
-            for dy in [-8., 0., 8.] {
-                for dx in [-10., 0., 10.] {
-                    let u = (((cx + dx - area.left) * f.w as f32 / (area.right - area.left))
-                        as u32)
-                        .min(f.w - 1);
-                    let v = (((cy + dy - area.top) * f.h as f32 / (area.bottom - area.top)) as u32)
-                        .min(f.h - 1);
-                    let at = ((v * f.w + u) * 4) as usize;
-                    for k in 0..3 {
-                        tint[k] += f.data[at + k] as f32 * 0.022;
-                    }
-                }
-            }
-        }
         for j in 0..h {
             let y = (j as f32 + 0.5 - h as f32 * 0.5) / scale;
             for i in 0..w {
@@ -578,33 +666,28 @@ impl Canvas {
                 if alpha == 0. {
                     continue;
                 }
-                let nx = dx / radius;
-                let ny = y / radius;
+
+                // Magnify the track through the middle and curve it back
+                // towards its actual position around the rounded ends.
                 let rim = (dist / radius).min(1.).powi(5);
-                // Bend both edges of the rail toward the inside of the capsule.
-                let sx = x * (0.76 + rim * 0.57) + velocity * 1.5;
-                let sy = y * (0.65 + rim * 0.9);
-                let track_dist = ((sx + cx) - (sx + cx).clamp(track.left, track.right)).hypot(sy);
-                let coverage = (rail + 0.6 - track_dist).clamp(0., 1.);
-                let light = (-0.54 * nx - 0.84 * ny + velocity * 0.18).clamp(-1., 1.);
-                let highlight = (light.max(0.).powi(4) + (-light).max(0.).powi(6) * 0.82) * rim;
-                let shine = ((1. - ((ny + 0.67) * 5.).abs()).max(0.)
-                    * (1. - (nx + 0.18).abs()).max(0.))
-                .powi(2);
-                let gloss = (highlight * 1.3
-                    + shine * 0.7
-                    + rim * 0.22
-                    + if edge < 0.7 { 0.35 } else { 0. })
-                .min(1.);
-                let milk =
-                    (0.94 - 0.78 * lift - 0.16 * over - 0.31 * rim + ny * 0.09).clamp(0., 1.);
+                let sx = cx + x * 0.74 + dx * rim * 0.59 + velocity * 1.2;
+                let sy = y * (0.63 + 0.78 * rim);
+                let backdrop = frost.map_or([43., 40., 40.], |f| f.sample(sx, cy + sy));
+                let cap = sx - sx.clamp(r.left + rail, r.right - rail);
+                let on_track = (rail + 0.5 - (cap * cap + sy * sy).sqrt()).clamp(0., 1.);
+                let filled = (split - sx + 0.5).clamp(0., 1.);
+                let coverage = on_track * (muted + (1. - muted) * filled);
+
+                // Directional specular edges, leaving the center clear.
+                let light = ((dx * 0.55 + y * 0.835) / radius).abs().min(1.);
+                let rim_light = (1. - edge).clamp(0., 1.).powi(2) * (0.32 + 0.67 * light);
+                let reflection = (rim_light + rim * 0.38 * light.powi(6)).min(1.);
                 let at = ((j * w + i) * 4) as usize;
                 for k in 0..3 {
-                    let split = (0.5 - sx + (1. - k as f32) * rim * 1.6).clamp(0., 1.);
-                    let rail_color = 0.25 + split * 0.75;
-                    let base = tint[k] + (255. - tint[k]) * coverage * rail_color;
-                    let body = (base + (252. - base) * milk) * (1. - 0.45 * rim);
-                    pixels[at + k] = ((body + (255. - body) * gloss) * alpha).round() as u8;
+                    let base = backdrop[k] + (255. - backdrop[k]) * coverage;
+                    let refracted = base * (1. - 0.38 * rim);
+                    let body = 255. - (255. - refracted) * (1. - reflection) * 0.92 * glass;
+                    pixels[at + k] = (body * alpha).round() as u8;
                 }
                 pixels[at + 3] = (255. * alpha).round() as u8;
             }
@@ -639,12 +722,25 @@ impl Canvas {
                 None,
             )
         } else {
-            self.pill(
-                rect(cx - hw, cy - radius, hw * 2., radius * 2.),
-                radius,
-                0xffffff,
-                1.,
-            )
+            self.pill(shape(0., 0.), radius, 0xffffff, 1.)
+        }
+    }
+}
+
+#[test]
+fn slider_travel_and_grab() {
+    for len in [84., 164., 320.] {
+        let track = SliderTrack::new(47.5, 47.5 + len, 33.);
+        assert_eq!(track.center(0.), 58.5);
+        assert_eq!(track.center(1.), track.bounds.right - 11.);
+        assert_eq!(track.value(track.bounds.left), 0.);
+        assert_eq!(track.value(track.bounds.right), 1.);
+        for value in [0., 0.25, 0.5, 0.75, 1.] {
+            let x = track.center(value);
+            let grab = track.grab_offset(x + 8., value);
+            assert_eq!(grab, 8.);
+            assert_eq!(track.value(x + 8. - grab), value as f32);
+            assert_eq!(track.grab_offset(x + 12., value), 0.);
         }
     }
 }
