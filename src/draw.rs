@@ -53,7 +53,7 @@ impl Canvas {
                 Some(t) => t,
                 None => Self::prepare()?,
             };
-            (t.cast()?, Some(surface::Surface::new(t)))
+            (t.cast()?, Some(surface::Surface::new(hwnd, t)))
         } else {
             let fac: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let rt = fac.CreateHwndRenderTarget(

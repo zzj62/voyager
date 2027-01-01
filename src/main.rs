@@ -1422,7 +1422,7 @@ unsafe fn run() -> Result<()> {
                     continue;
                 }
                 if let Some(s) = &mut c.surface {
-                    s.present(h, dpi, a.fullscreen.is_some())?;
+                    s.present(dpi, a.fullscreen.is_some())?;
                 }
                 if let Some(f) = &a.frame {
                     let current = a.epoch.load(Ordering::Acquire);

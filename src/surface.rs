@@ -2,25 +2,54 @@ use super::*;
 use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
 pub struct Surface {
     pub target: ID2D1DCRenderTarget,
+    hwnd: HWND,
     dc: HDC,
     bitmap: HBITMAP,
     original: HGDIOBJ,
     bits: *mut u32,
     size: SIZE,
+    client: RECT,
+    maximized: bool,
 }
 impl Surface {
-    pub unsafe fn new(target: ID2D1DCRenderTarget) -> Self {
+    pub unsafe fn new(hwnd: HWND, target: ID2D1DCRenderTarget) -> Self {
         Self {
             target,
+            hwnd,
             dc: CreateCompatibleDC(None),
             bitmap: Default::default(),
             original: Default::default(),
             bits: std::ptr::null_mut(),
             size: Default::default(),
+            client: Default::default(),
+            maximized: false,
         }
     }
     pub unsafe fn resize(&mut self, w: i32, h: i32) -> Result<()> {
-        if self.size.cx == w && self.size.cy == h {
+        // A maximized WS_OVERLAPPEDWINDOW extends past the work area.
+        // Bind Direct2D to the client portion of a window-sized bitmap
+        // so image coordinates, hit testing and the visible edges agree.
+        let mut client = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        self.maximized = IsZoomed(self.hwnd).as_bool();
+        let (w, h) = if self.maximized {
+            let mut outer = RECT::default();
+            GetWindowRect(self.hwnd, &mut outer)?;
+            let mut origin = POINT::default();
+            ClientToScreen(self.hwnd, &mut origin).ok()?;
+            client.left = origin.x - outer.left;
+            client.top = origin.y - outer.top;
+            client.right += client.left;
+            client.bottom += client.top;
+            (outer.right - outer.left, outer.bottom - outer.top)
+        } else {
+            (w, h)
+        };
+        if self.size.cx == w && self.size.cy == h && self.client == client {
             return Ok(());
         }
         let info = BITMAPINFO {
@@ -45,24 +74,19 @@ impl Surface {
         self.bitmap = b;
         self.bits = raw.cast();
         self.size = SIZE { cx: w, cy: h };
-        self.target.BindDC(
-            self.dc,
-            &RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            },
-        )
+        self.client = client;
+        self.target.BindDC(self.dc, &client)
     }
-    pub unsafe fn present(&mut self, h: HWND, dpi: f32, square: bool) -> Result<()> {
+    pub unsafe fn present(&mut self, dpi: f32, square: bool) -> Result<()> {
         let (w, ht) = (self.size.cx as usize, self.size.cy as usize);
-        if !square && !IsZoomed(h).as_bool() {
+        if !square && !self.maximized {
             let pixels = std::slice::from_raw_parts_mut(self.bits, w * ht);
             round(pixels, w, ht, 19. * dpi / 96.);
         }
+        // The size passed here also sets the HWND bounds. Always use the
+        // full bitmap, never the inset client size used to draw the image.
         UpdateLayeredWindow(
-            h,
+            self.hwnd,
             None,
             None,
             Some(&self.size),
